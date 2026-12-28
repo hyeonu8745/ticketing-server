@@ -14,15 +14,16 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 서버 시작 시 관리자 계정이 없으면 1개 자동 생성합니다.
+ * 이미 있는데 환경변수의 비밀번호가 바뀌었으면 새 비밀번호로 갱신합니다.
  *
  * 비밀번호는 application.yml의 admin.password 값을 사용하고,
- * 값이 없으면 안전한 기본값 대신 생성을 건너뜁니다.
+ * 값이 없으면 생성과 갱신을 건너뜁니다.
  *
  * application.yml 예시:
  *   admin:
  *     email: admin@dearticket.com
  *     name: 관리자
- *     password: ${ADMIN_PASSWORD:changeme1234!}
+ *     password: ${ADMIN_PASSWORD:}
  */
 @Slf4j
 @Component
@@ -45,16 +46,20 @@ public class AdminAccountInitializer implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
-        // 1) 이미 존재하면 스킵
-        if (userRepository.existsByEmail(adminEmail)) {
-            log.info("✅ [ADMIN_INIT] 관리자 계정이 이미 존재합니다: {}", adminEmail);
+        // 1) 비밀번호 미설정 시 아무것도 하지 않음
+        if (adminPassword == null || adminPassword.isBlank()) {
+            log.warn("⚠️ [ADMIN_INIT] ADMIN_PASSWORD 가 설정되지 않아 관리자 계정 처리를 건너뜁니다.");
             return;
         }
 
-        // 2) 비밀번호 미설정 시 생성 건너뜀
-        if (adminPassword == null || adminPassword.isBlank()) {
-            log.warn("⚠️ [ADMIN_INIT] admin.password 가 설정되지 않아 관리자 계정 생성을 건너뜁니다. " +
-                     "application.yml 또는 환경변수 ADMIN_PASSWORD 를 설정하세요.");
+        // 2) 이미 존재하면 비밀번호가 바뀐 경우에만 갱신
+        User existing = userRepository.findByEmail(adminEmail).orElse(null);
+        if (existing != null) {
+            if (existing.getRole() == UserRole.ROLE_ADMIN
+                    && !passwordEncoder.matches(adminPassword, existing.getPassword())) {
+                existing.changePassword(passwordEncoder.encode(adminPassword));
+                log.info("🔑 [ADMIN_INIT] 관리자 비밀번호를 갱신했습니다: {}", adminEmail);
+            }
             return;
         }
 

@@ -11,10 +11,13 @@ server:
     max-connections: 10000 # 동시에 유지할 수 있는 최대 연결 수
 
 spring:
+  config:
+    # 프로젝트 루트의 .env를 자동으로 읽습니다.
+    import: optional:file:.env[.properties]
   datasource:
     url: jdbc:mysql://localhost:3306/ticketing?serverTimezone=Asia/Seoul&characterEncoding=UTF-8
-    username: root
-    password: 1234
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD}
     hikari:
       # 3. DB 커넥션 풀 튜닝: DB와 연결된 통로를 미리 확보합니다.
       maximum-pool-size: 50    # 기본값 10에서 50으로 상향 (서버 사양에 따라 조절)
@@ -44,8 +47,8 @@ spring:
         format_sql: true
 
 jwt:
-  # 비밀키는 256비트(32바이트) 이상이어야 합니다. (아래는 Base64로 인코딩된 임의의 문자열입니다)
-  secret: Y29tLXRpY2tldGluZy1zZXJ2ZXItc2VjcmV0LWtleS1mb3Itand0LWF1dGhlbnRpY2F0aW9u
+  # Base64로 인코딩한 32바이트 이상의 값. 저장소에 올리지 않고 .env(JWT_SECRET)에서 읽습니다.
+  secret: ${JWT_SECRET}
   # 토큰 만료 시간 (1시간 = 3600000ms)
   expiration: 3600000
 
@@ -68,21 +71,22 @@ management:
     prometheus:
       enabled: true
     health:
-      show-details: always
+      show-details: never
 
-  resilience4j:
-    circuitbreaker:
-      instances:
-        ticketingService:
-          slidingWindowSize: 10          # 최근 10개의 요청을 감시
-          failureRateThreshold: 50       # 에러율이 50%를 넘으면 서킷 오픈!
-          waitDurationInOpenState: 10000 # 10초 동안 차단 후 다시 시도
-          permittedNumberOfCallsInHalfOpenState: 3
+resilience4j:
+  circuitbreaker:
+    instances:
+      ticketingService:
+        slidingWindowSize: 10          # 최근 10개의 요청을 감시
+        failureRateThreshold: 50       # 에러율이 50%를 넘으면 서킷 오픈!
+        waitDurationInOpenState: 10000 # 10초 동안 차단 후 다시 시도
+        permittedNumberOfCallsInHalfOpenState: 3
 
-  admin:
-    email: admin@dearticket.com
-    name: 관리자
-    password: ${ADMIN_PASSWORD:dearticket!admin1234}
+admin:
+  email: admin@dearticket.com
+  name: 관리자
+  # 비워 두면 관리자 계정을 만들지 않습니다.
+  password: ${ADMIN_PASSWORD:}
 
-  kopis:
-    api-key: ${KOPIS_API_KEY}
+kopis:
+  api-key: ${KOPIS_API_KEY:}

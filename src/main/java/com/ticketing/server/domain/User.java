@@ -66,6 +66,14 @@ public class User {
         this.name = name;
     }
 
+    // 비밀번호 변경 (암호화된 값만 전달)
+    public void changePassword(String encodedPassword) {
+        if (encodedPassword == null || encodedPassword.isBlank()) {
+            throw new IllegalArgumentException("비밀번호는 비어있을 수 없습니다.");
+        }
+        this.password = encodedPassword;
+    }
+
     // 🌟 관리자: 권한 변경
     public void changeRole(UserRole newRole) {
         if (newRole == null) {
