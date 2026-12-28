@@ -1,163 +1,112 @@
-# DEAR TICKET — Backend
+# DEAR TICKET 백엔드
+
+> 같은 좌석이 두 번 팔리지 않도록 대기열과 분산 락을 적용한 티켓팅 시스템의 서버입니다.
 
 ![CI](https://github.com/hyeonu8745/ticketing-server/actions/workflows/ci.yml/badge.svg)
 
-> 고가용성 아키텍처 기반의 실시간 티켓팅 시스템
-> Spring Boot + Redis 분산 락
+- 전체 소개, 화면, 부하 테스트 결과: [dear-ticket](https://github.com/hyeonu8745/dear-ticket)
+- 다른 저장소: [ticketing-frontend](https://github.com/hyeonu8745/ticketing-frontend) · [ticketing-ai](https://github.com/hyeonu8745/ticketing-ai)
 
----
+## 사용 기술
 
-## Tech Stack
+| 구분 | 사용 |
+|---|---|
+| 서버 | Java 21, Spring Boot 4, Spring Security, Spring Data JPA |
+| 데이터 | MySQL 8, Redis 7, Redisson |
+| 인증 | JWT (1시간), 회원·관리자 권한 구분 |
+| 모니터링 | Spring Boot Actuator, Prometheus, Grafana |
+| 실행·검사 | Docker Compose, GitHub Actions |
 
-| 분류 | 기술 |
-|------|------|
-| Language | Java 21 |
-| Framework | Spring Boot 4.0.5 |
-| Security | Spring Security + JWT |
-| Database | MySQL 8.0 |
-| Cache / 분산 락 | Redis 7 + Redisson |
-| 모니터링 | Prometheus + Grafana |
-| 인프라 | Docker, Docker Compose |
-| API 문서 | SpringDoc OpenAPI (Swagger) |
-| CI/CD | GitHub Actions |
+## 예매 처리
 
----
+![예매 처리 순서](https://raw.githubusercontent.com/hyeonu8745/dear-ticket/main/docs/images/reservation_flow.png)
 
-## 프로젝트 구조
+| 단계 | 하는 일 | 코드 |
+|---|---|---|
+| 대기열 | 공연마다 500명까지 입장, 나머지는 1초마다 빈 자리만큼(최대 100명) 순서대로 입장. 입장 후 5분이 지나면 자리를 비움 | `QueueService`, `QueueScheduler` |
+| 락 | 회원과 좌석에 Redisson 분산 락을 걸고, 저장이 끝난 뒤 해제 | `ReservationFacade` |
+| 저장 | 좌석 확인, 포인트 차감, 예매·결제 기록을 한 트랜잭션으로 처리 | `ReservationService` |
+| 마지막 방어 | 한 좌석에 확정 예매가 2건 저장되지 않도록 DB에서도 차단 | `Reservation.activeSeatId` |
+
+- **락을 트랜잭션 바깥에 둔 이유:** 저장이 끝나기 전에 락이 풀리면 다음 요청이 아직 빈 좌석으로 읽을 수 있습니다.
+- **회원에게도 락을 거는 이유:** 같은 회원의 예매와 취소가 겹치면 포인트가 잘못 계산되거나 두 번 환불될 수 있습니다.
+- **취소 기록과 재예매:** 취소해도 기록은 남기고 `active_seat_id`만 비웁니다. 그래서 취소된 좌석을 다른 사람이 다시 예매할 수 있습니다.
+
+## 테스트
+
+실제 MySQL과 Redis에 연결해 확인하며, push할 때마다 GitHub Actions에서 실행합니다.
+
+| 확인하는 것 | 결과 |
+|---|---|
+| 50명이 같은 좌석을 동시에 예매 | 1명만 성공 |
+| 한 회원이 두 좌석을 동시에 예매 | 포인트와 예매 수가 일치 |
+| 같은 예매를 동시에 10번 취소 | 환불은 한 번 |
+| 취소하거나 바꾼 좌석을 다른 회원이 예매 | 성공 |
+| 다른 회원의 예매 좌석 변경 | 거절 |
+| 700명이 한꺼번에 대기열 진입 | 500명 입장, 200명 대기 |
+| 입장 후 5분 경과 | 예매 거절, 다음 사람 입장 |
+| 대기자가 있을 때 새로 온 사람 | 맨 뒤에 섬 |
+
+## 주요 API
+
+| 구분 | 주소 |
+|---|---|
+| 회원 | `POST /api/users/signup` · `POST /api/users/login` · `GET /api/users/me` · `POST /api/users/charge` |
+| 공연 | `GET /api/events` · `GET /api/events/{id}` · `GET /api/events/{id}/seats` |
+| 대기열 | `GET /api/queue/status` |
+| 예매 | `GET·POST /api/reservations` · `DELETE /api/reservations/{id}` · `PUT /api/reservations/{id}/seats/{newSeatId}` |
+| 후기 | `GET·POST /api/reviews/events/{eventId}` · `PUT·DELETE /api/reviews/{id}` |
+| AI 연동 | `GET /api/events/{id}/recommendations` · `GET /api/events/{id}/forecast` · `POST /api/chat` |
+| 관리자 | `/api/admin/**` (공연·예매·회원·후기 관리, 대시보드) |
+
+전체 목록은 서버를 켠 뒤 `http://localhost:8080/swagger-ui/index.html`에서 볼 수 있습니다.
+
+## 실행 방법 (Windows cmd)
+
+준비물: JDK 21, Docker Desktop
+
+```
+copy .env.example .env
+```
+
+`.env`에 값을 채웁니다: `DB_PASSWORD`, `JWT_SECRET`, `ADMIN_PASSWORD`, `GRAFANA_PASSWORD`, `KOPIS_API_KEY`(공연 정보를 받을 때만)
+
+```
+docker compose up -d
+gradlew.bat bootRun
+```
+
+- NVIDIA GPU가 없으면 첫 줄을 `docker compose up -d ticketing-mysql ticketing-redis prometheus grafana`로 바꿉니다(챗봇 제외).
+- 테이블은 처음 켤 때 자동으로 만들어집니다. 2026년 12월 이전에 만든 DB는 `docs/sql`의 SQL을 먼저 한 번 실행합니다.
+- 두 대로 실행할 때는 `gradlew.bat build -x test`로 만든 jar를 `--server.port=8080`, `--server.port=8081`로 각각 켭니다.
+
+테스트(MySQL과 Redis가 켜져 있어야 합니다. `.env`의 DB에 테스트 데이터가 저장되니 빈 DB에서 실행하세요):
+
+```
+gradlew.bat test
+```
+
+## 폴더 구조
 
 ```
 src/main/java/com/ticketing/server/
-├── config/          # Security, Redis, Web, 관리자 계정 초기화
-├── controller/      # REST API 컨트롤러
-├── domain/          # JPA 엔티티
-├── dto/             # 요청/응답 DTO
-├── repository/      # Spring Data JPA 레포지토리
-├── service/         # 비즈니스 로직
-└── TicketingServerApplication.java
+├─ controller/   REST API
+├─ service/      예매·대기열·공연·후기·관리자·AI 연동
+├─ scheduler/    대기열 입장 처리 (1초마다)
+├─ domain/       JPA 엔티티
+├─ repository/   DB 조회
+├─ security/     JWT 발급과 검사
+├─ config/       보안, Redis, 관리자 계정 생성
+└─ dto/ exception/
+docs/sql/        기존 DB 변경 SQL
 ```
 
----
+## 알려진 한계
 
-## 주요 기능
+- Spring Boot만 두 대이고 MySQL과 Redis는 한 대입니다.
+- 봇 점검은 학습되지 않은 모델에 연결한 실험 기능입니다.
+- 포인트 충전에는 락이 없어, 충전과 예매가 같은 순간에 겹치면 금액이 어긋날 수 있습니다.
 
-### 인증 / 인가
-- JWT 기반 Stateless 인증
-- ROLE_USER / ROLE_ADMIN 권한 분리
-- 서버 기동 시 관리자 계정 자동 생성
+## 만든 방식
 
-### 예매 & 동시성 제어
-- Redisson 분산 락(Distributed Lock)으로 중복 예매 완전 방지
-- ReservationFacade 패턴으로 락 로직 단일화
-- Redis 기반 실시간 대기열(Queue) 시스템
-- 포인트 결제 및 환불 처리
-- 예매 취소 시 소프트 딜리트(soft delete)
-
-### AI 마이크로서비스 연동
-- 봇 탐지 / 개인화 추천 / 수요 예측 / 챗봇 서버와 RestTemplate으로 통신
-- 모든 AI 서버는 Fail-Open 전략 적용 (AI 서버 장애 시 메인 서비스 중단 없음)
-- AI 서버 레포지토리 → [DEAR TICKET AI](https://github.com/hyeonu8745/ticketing-ai)
-
-### 모니터링
-- Spring Boot Actuator → `/actuator/prometheus` 메트릭 노출
-- Prometheus 15초 주기 수집
-- Grafana 대시보드: JVM 메모리, HTTP 요청율, 응답 지연 p95/p99, Tomcat 스레드
-
-### 공연 데이터
-- KOPIS 공연예술통합전산망 API 연동
-- 관리자 콘솔에서 원하는 건수만큼 동기화 가능
-
----
-
-## 실행 방법
-
-### 1. 환경변수 설정
-
-`.env` 파일을 프로젝트 루트에 생성:
-
-```env
-KOPIS_API_KEY=your_kopis_api_key_here
-```
-
-### 2. 인프라 실행 (Docker)
-
-```bash
-docker-compose up -d
-```
-
-MySQL(3306), Redis(6379), Prometheus(9090), Grafana(3000) 컨테이너가 실행됩니다.
-
-### 3. 개발 환경 실행
-
-IntelliJ에서 `TicketingServerApplication` 실행
-(Run Configuration → Environment Variables에 `.env` 파일 연결)
-
-### 4. 프로덕션 빌드 및 실행 (배포)
-
-```bash
-# 빌드
-gradlew.bat build -x test
-
-# 8080 포트 실행
-java -jar build\libs\ticketing-server-0.0.1-SNAPSHOT.jar --server.port=8080 --kopis.api-key=키값
-
-# 8081 포트 실행 (로드밸런싱용, 새 터미널에서)
-java -jar build\libs\ticketing-server-0.0.1-SNAPSHOT.jar --server.port=8081 --kopis.api-key=키값
-```
-
-> AI 서버(uvicorn 4개)를 먼저 실행한 후 백엔드를 기동하는 것을 권장합니다.
-
----
-
-## 주요 설정 (application.yml)
-
-| 항목 | 값 |
-|------|-----|
-| Tomcat 최대 스레드 | 400 |
-| DB 커넥션 풀 | 50 |
-| Redis 커넥션 풀 | 100 |
-| JWT 만료 시간 | 1시간 |
-
----
-
-## API 문서
-
-서버 실행 후 아래 주소에서 Swagger UI 확인:
-
-```
-http://localhost:8080/swagger-ui/index.html
-```
-
----
-
-## 인프라 구성
-
-```
-[Client]
-    │
-    ▼
-[Cloudflare Tunnel]
-    │
-    ▼
-[Nginx :80] ── 로드밸런싱 ──→ [Spring Boot :8080]
-                           └─→ [Spring Boot :8081]
-                                    │
-                         ┌──────────┴──────────┐
-                         ▼                     ▼
-                   [MySQL :3306]         [Redis :6379]
-
-[Prometheus :9090] ←── scrape ── [Spring Boot Actuator]
-[Grafana :3000]    ←── query  ── [Prometheus]
-```
-
----
-
-## 관련 레포지토리
-
-- 프론트엔드: [DEAR TICKET Frontend](https://github.com/hyeonu8745/ticketing-frontend)
-- AI 서버: [DEAR TICKET AI](https://github.com/hyeonu8745/ticketing-ai)
-
----
-
-## References
-
-- [KOPIS 공연예술통합전산망](https://www.kopis.or.kr) — 공연 데이터 제공
+코드는 대부분 AI가 작성했습니다. 저는 만들 기능과 방향을 정하고, 직접 실행하고 부하 테스트를 하며 문제를 찾아 고치게 하고, 배포를 맡았습니다.
