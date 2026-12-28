@@ -30,7 +30,7 @@ services:
       resources:
         limits:
           memory: 1G
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "800mb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "800mb", "--maxmemory-policy", "noeviction"]
     restart: always
 
   prometheus:
