@@ -7,6 +7,7 @@ import com.ticketing.server.dto.ReviewResponse;
 import com.ticketing.server.dto.admin.*;
 import com.ticketing.server.service.AdminService;
 import com.ticketing.server.service.KopisService;
+import com.ticketing.server.service.ReservationFacade;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
@@ -27,6 +28,7 @@ public class AdminController {
 
     private final AdminService adminService;
     private final KopisService kopisService;
+    private final ReservationFacade reservationFacade;
 
     // ════════════════════════════════════════════════════════════════
     // 📊 대시보드
@@ -96,7 +98,7 @@ public class AdminController {
             Authentication authentication) {
         Long adminId = (Long) authentication.getPrincipal();
         try {
-            adminService.forceCancelReservation(reservationId, adminId);
+            reservationFacade.forceCancelWithLock(reservationId, adminId);
             return ResponseEntity.ok(Map.of("message", "예매가 강제 취소되었고 환불 처리되었습니다."));
         } catch (RuntimeException e) {
             return ResponseEntity.badRequest().body(e.getMessage());

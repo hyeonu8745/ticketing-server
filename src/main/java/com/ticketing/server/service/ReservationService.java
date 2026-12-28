@@ -9,21 +9,17 @@ import com.ticketing.server.repository.UserRepository;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.redisson.api.RLock;
-import org.redisson.api.RedissonClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class ReservationService {
 
-    private final RedissonClient redissonClient;
     private final SeatRepository seatRepository;
     private final ReservationRepository reservationRepository;
     private final UserRepository userRepository;
@@ -47,6 +43,11 @@ public class ReservationService {
                 .orElseThrow(() -> new RuntimeException("사용자를 찾을 수 없습니다."));
         Seat seat = seatRepository.findById(seatId)
                 .orElseThrow(() -> new RuntimeException("좌석을 찾을 수 없습니다."));
+
+        // 다른 공연의 대기열을 통과한 뒤 이 좌석을 예매하는 것을 막는다.
+        if (!seat.getEvent().getId().equals(eventId)) {
+            throw new RuntimeException("선택한 공연의 좌석이 아닙니다.");
+        }
 
         if (seat.getStatus() == SeatStatus.RESERVED) {
             throw new RuntimeException("이미 예약된 좌석입니다.");
@@ -97,6 +98,11 @@ public class ReservationService {
             throw new RuntimeException("취소 권한이 없습니다.");
         }
 
+        // 두 번 취소하면 환불도 두 번 되므로 먼저 막는다.
+        if (reservation.getStatus() == ReservationStatus.CANCELLED) {
+            throw new RuntimeException("이미 취소된 예매입니다.");
+        }
+
         Seat seat = reservation.getSeat();
         User user = reservation.getUser();
 
@@ -111,55 +117,46 @@ public class ReservationService {
     }
 
     /**
-     * 좌석 변경 (고급 기능: 기존 좌석 취소 + 새 좌석 예약)
-     * 졸업 작품에서 "동시성 제어를 고려한 변경"으로 발표하기 좋습니다.
+     * 좌석 변경 (기존 좌석을 풀고 새 좌석을 예약, 차액 정산).
+     * 분산 락은 ReservationFacade에서 처리한다.
      */
     @Transactional
     public void changeSeat(Long reservationId, Long newSeatId, Long userId) {
-        // 새 좌석에 대한 락 획득 시도
-        String lockKey = "lock:seat:" + newSeatId;
-        RLock lock = redissonClient.getLock(lockKey);
+        Reservation reservation = reservationRepository.findById(reservationId)
+                .orElseThrow(() -> new RuntimeException("기존 예약 정보를 찾을 수 없습니다."));
 
-        try {
-            if (lock.tryLock(5, 2, TimeUnit.SECONDS)) {
-                try {
-                    Reservation reservation = reservationRepository.findById(reservationId)
-                            .orElseThrow(() -> new RuntimeException("기존 예약 정보를 찾을 수 없습니다."));
-
-                    Seat oldSeat = reservation.getSeat();
-                    Seat newSeat = seatRepository.findById(newSeatId)
-                            .orElseThrow(() -> new RuntimeException("새 좌석을 찾을 수 없습니다."));
-
-                    if (newSeat.getStatus() == SeatStatus.RESERVED) {
-                        throw new RuntimeException("새 좌석이 이미 예약되었습니다.");
-                    }
-
-                    // 차액 계산 (가격이 다를 경우 대비)
-                    long priceDiff = newSeat.getPrice() - oldSeat.getPrice();
-                    User user = reservation.getUser();
-
-                    if (user.getPoint() < priceDiff) {
-                        throw new RuntimeException("잔액이 부족하여 변경할 수 없습니다.");
-                    }
-
-                    // 로직 실행: 기존 좌석 풀고 -> 새 좌석 잡고 -> 차액 결제
-                    oldSeat.cancel();
-                    newSeat.reserve();
-                    user.usePoint(priceDiff);
-
-                    // 예약 정보 업데이트
-                    reservation.updateSeat(newSeat); // Reservation 엔티티에 메서드 필요
-
-                    log.info("🔄 유저 {}님 좌석 변경 성공! (A-{} -> A-{})",
-                            userId, oldSeat.getSeatNumber(), newSeat.getSeatNumber());
-
-                } finally {
-                    if (lock.isHeldByCurrentThread()) lock.unlock();
-                }
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        if (!reservation.getUser().getId().equals(userId)) {
+            throw new RuntimeException("변경 권한이 없습니다.");
         }
+        if (reservation.getStatus() == ReservationStatus.CANCELLED) {
+            throw new RuntimeException("이미 취소된 예매입니다.");
+        }
+
+        Seat oldSeat = reservation.getSeat();
+        Seat newSeat = seatRepository.findById(newSeatId)
+                .orElseThrow(() -> new RuntimeException("새 좌석을 찾을 수 없습니다."));
+
+        if (!newSeat.getEvent().getId().equals(oldSeat.getEvent().getId())) {
+            throw new RuntimeException("같은 공연의 좌석으로만 변경할 수 있습니다.");
+        }
+        if (newSeat.getStatus() == SeatStatus.RESERVED) {
+            throw new RuntimeException("새 좌석이 이미 예약되었습니다.");
+        }
+
+        // 차액이 음수면 그만큼 돌려받는다.
+        long priceDiff = newSeat.getPrice() - oldSeat.getPrice();
+        User user = reservation.getUser();
+        if (user.getPoint() < priceDiff) {
+            throw new RuntimeException("잔액이 부족하여 변경할 수 없습니다.");
+        }
+
+        oldSeat.cancel();
+        newSeat.reserve();
+        user.usePoint(priceDiff);
+        reservation.updateSeat(newSeat);
+
+        log.info("🔄 유저 {}님 좌석 변경 성공! ({} -> {})",
+                userId, oldSeat.getSeatNumber(), newSeat.getSeatNumber());
     }
 
     /**

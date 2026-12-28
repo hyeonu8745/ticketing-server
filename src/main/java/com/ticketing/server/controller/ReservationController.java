@@ -76,7 +76,7 @@ public class ReservationController {
         }
 
         if (!isAllowed) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body("정상적인 대기열을 거치지 않았습니다.");
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body("대기열을 거치지 않았거나 입장 시간이 지났습니다. 다시 진행해주세요.");
         }
 
         // ── Step 3: 실제 예매 처리 ─────────────────────────
@@ -114,7 +114,7 @@ public class ReservationController {
         Long userId = (Long) authentication.getPrincipal();
 
         try {
-            reservationService.cancelReservation(reservationId, userId);
+            reservationFacade.cancelWithLock(reservationId, userId);
             return ResponseEntity.ok("예약이 정상적으로 취소되었습니다.");
         } catch (RuntimeException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
@@ -132,7 +132,7 @@ public class ReservationController {
 
         Long userId = (Long) authentication.getPrincipal();
         try {
-            reservationService.changeSeat(reservationId, newSeatId, userId);
+            reservationFacade.changeSeatWithLock(reservationId, newSeatId, userId);
             return ResponseEntity.ok("좌석 변경 성공!");
         } catch (RuntimeException e) {
             return ResponseEntity.badRequest().body(e.getMessage());

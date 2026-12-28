@@ -1,5 +1,6 @@
 package com.ticketing.server.domain;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Builder;
@@ -22,6 +23,8 @@ public class User {
     @Column(nullable = false)
     private String name;
 
+    // 암호화된 값이라도 API 응답에 내보내지 않는다.
+    @JsonIgnore
     @Column(nullable = false)
     private String password;
 

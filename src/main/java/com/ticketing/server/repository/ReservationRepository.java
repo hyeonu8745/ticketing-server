@@ -10,12 +10,17 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 public interface ReservationRepository extends JpaRepository<Reservation, Long> {
 
     // 기존
     List<Reservation> findAllByUserIdAndStatusOrderByReservedAtDesc(Long userId, ReservationStatus status);
     int countByUserIdAndStatus(Long userId, ReservationStatus status);
+
+    // 예매한 회원 번호 (관리자 취소 때 그 회원의 락을 잡기 위해 사용)
+    @Query("SELECT r.user.id FROM Reservation r WHERE r.id = :id")
+    Optional<Long> findOwnerId(@Param("id") Long id);
 
     // ──────────────────────────────────────────────
     // 🌟 관리자용

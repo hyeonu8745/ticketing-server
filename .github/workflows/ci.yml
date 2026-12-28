@@ -13,6 +13,30 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    # 예매 동시성 테스트에 쓰는 실제 MySQL과 Redis (CI 안에서만 쓰는 값)
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only
+          MYSQL_DATABASE: ticketing
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -pci-only"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,7 +50,10 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build with Gradle (skip tests)
-        run: ./gradlew build -x test
+      - name: Create a JWT secret for this run
+        run: echo "JWT_SECRET=$(openssl rand -base64 48)" >> "$GITHUB_ENV"
+
+      - name: Build and test
+        run: ./gradlew build
         env:
-          KOPIS_API_KEY: ${{ secrets.KOPIS_API_KEY }}
+          DB_PASSWORD: ci-only
