@@ -4,6 +4,8 @@
 
 ![CI](https://github.com/hyeonu8745/ticketing-server/actions/workflows/ci.yml/badge.svg)
 
+**포트폴리오 PDF:** [DEAR TICKET 포트폴리오 보기](https://drive.google.com/file/d/1ypziRylpATF8RrXUZd8YDHWnvrTNFYrq/view?usp=sharing) (구성·장애 실험·부하 테스트·문제 해결, 17장)
+
 - 전체 소개, 화면, 부하 테스트 결과: [dear-ticket](https://github.com/hyeonu8745/dear-ticket)
 - 다른 저장소: [ticketing-frontend](https://github.com/hyeonu8745/ticketing-frontend) · [ticketing-ai](https://github.com/hyeonu8745/ticketing-ai)
 
